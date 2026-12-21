@@ -8,22 +8,54 @@ Use it to spot a change in disk activity and check whether a fix worked. To iden
 
 *Illustrative readings. Your history starts with the first successful sample.*
 
-## Build and run
+## Install
 
-The app targets macOS 13 or later with one internal SSD. Tested on Apple silicon. Use Swift 6 from Xcode or Apple's Command Line Tools. The build targets your Mac's processor. There are no third-party package dependencies.
+```sh
+brew install adarsh-sgh/tap/ssdlife
+ssdlife measure 60        # writes over the next minute, no app needed
+open "$(brew --prefix ssdlife)/SSDLife.app"   # menu bar app for daily history and alerts
+```
+
+Homebrew builds from source on your Mac, so there is no Gatekeeper prompt. Requires macOS 13+ and Xcode or the Command Line Tools (Swift 5.9+). Tested on Apple silicon. No third-party dependencies.
+
+To build manually:
 
 ```sh
 git clone https://github.com/adarsh-sgh/ssdlife.git
 cd ssdlife
 Scripts/test.sh
 Scripts/package.sh --app-only
-dist/SSDLife.app/Contents/MacOS/SSDLife --check
 open dist/SSDLife.app
 ```
 
-Click the drive icon in the menu bar. Choose **Allow notifications** for alerts. The gear opens limits and launch-at-login settings. To keep the app, quit it and move it to Applications before enabling launch at login.
+Click the drive icon in the menu bar. Choose **Allow notifications** for alerts. The gear opens limits and launch-at-login settings. To keep a manual build, move it to Applications before enabling launch at login. [Packaging and signing guide](docs/packaging.md).
 
-This repository distributes source. Local builds use an ad hoc signature. A downloaded copy of that build can trigger [Gatekeeper](https://support.apple.com/en-us/102445). Build from reviewed source or use a verified notarized release when available. [Packaging and signing guide](docs/packaging.md).
+## Command line and AI agents
+
+Every command is read-only and needs no administrator privileges. Add `--json` for machine-readable output.
+
+| Command | What it answers |
+| --- | --- |
+| `ssdlife measure [SECONDS]` | How much is being written right now? Counts SSD bytes and swap-outs over the interval (default 60 s) and projects GB/day. Works without the app. |
+| `ssdlife status` | How much was written today and each of the last 7 days, the 7-day average, and whether limits are exceeded. History requires the menu bar app to be running. |
+| `ssdlife --check` | Raw counters since boot. |
+
+```console
+$ ssdlife status --json
+{
+  "complete_days" : 6,
+  "daily_limit_exceeded" : true,
+  "history" : [ { "complete" : true, "date" : "2026-12-20", "swap_out_pages" : 18120, "written_gb" : 48.3 }, … ],
+  "history_available" : true,
+  "limits" : { "daily_enabled" : true, "daily_gb" : 100, "weekly_average_gb" : 50, "weekly_enabled" : true },
+  "today" : { "complete" : false, "date" : "2026-12-21", "swap_out_pages" : 184320, "written_gb" : 124.6 },
+  "weekly_average_gb" : 62.4,
+  "weekly_limit_exceeded" : true,
+  …
+}
+```
+
+A typical agent workflow for "my Mac writes too much": run `ssdlife measure 300 --json`, find candidates in **Activity Monitor → Disk** ([steps](#which-process-is-writing-to-disk-while-my-mac-is-idle)), pause one suspected workload, and measure again. Exit status: 0 ok, 1 counter error, 3 counters reset during `measure`, 64 usage error.
 
 ## Why is my Mac writing 100 GB a day to the SSD?
 
@@ -38,7 +70,7 @@ Both limits and switches are independent. One GB is one billion bytes. The limit
 
 ## Which process is writing to disk while my Mac is idle?
 
-1. Refresh SSDLife and record the total and time. Open **Activity Monitor → Disk**, select **View → All Processes** and sort by **Bytes Written**. Note the largest counters.
+1. Run `ssdlife measure 300`, or refresh the menu bar app and record the total. Open **Activity Monitor → Disk**, select **View → All Processes** and sort by **Bytes Written**. Note the largest counters.
 2. Wait five minutes. Refresh again and compare increases. A process with a large historical total may have stopped writing hours ago.
 3. If a developer tool is active, check Docker containers, VM disks, build caches and local databases. If a logging process stands out, look for repeating messages in Console. Also check sync clients and active downloads.
 4. Pause one suspected workload you control, then repeat for the same interval. A drop is evidence worth investigating. Avoid deleting logs or disabling macOS services based on one reading.
@@ -53,23 +85,13 @@ Compare the change in swap-outs with the change in disk writes. If both rise, in
 
 ## Check disk writes from Terminal
 
-After building, run this command twice during the same boot, a few minutes apart. It reads the counters and exits without starting a monitoring session.
-
-```sh
-dist/SSDLife.app/Contents/MacOS/SSDLife --check
+```console
+$ ssdlife measure 300
+1.25 GB written in 300s → 15.00 GB/hour, ~360 GB/day if sustained
+Swap-outs: 120 pages
 ```
 
-Example output for two readings on the same device and driver session
-
-```text
-Internal SSD writes: 500000000000 bytes
-Swap-outs: 18000 pages
-
-Internal SSD writes: 502500000000 bytes
-Swap-outs: 18120 pages
-```
-
-The increase is **2.5 GB and 120 swap-outs**. Raw readings include activity before SSDLife launched. Discard a comparison across a restart, driver reset or counter decrease. Exit status 0 means both counters were read, 1 indicates a disk or boot-session error, and 2 means swap statistics were unavailable.
+`measure` rejects an interval that spans a reboot or driver reset. Raw `--check` readings include everything since boot; compare two readings from the same boot only.
 
 ## How SSDLife handles sleep, reboots and missing data
 
@@ -82,6 +104,6 @@ The increase is **2.5 GB and 120 swap-outs**. Raw readings include activity befo
 
 Run `Scripts/test.sh` to replay counter resets, clock changes, sleep gaps, notification thresholds and persistence failures. The [counter reader](Sources/SSDLife/Counters.swift), [daily accounting and alert rules](Sources/SSDLife/Monitor.swift) and [tests](Tests/SSDLifeTests/MonitorTests.swift) show how measurements are derived.
 
-For bug reports, include the macOS version, Mac model, whether the Mac restarted and any error from `--check`. Omit serial numbers, private paths and raw logs.
+For bug reports, include the macOS version, Mac model, whether the Mac restarted and the output of `ssdlife status --json`. Omit serial numbers, private paths and raw logs.
 
 [MIT license](LICENSE)

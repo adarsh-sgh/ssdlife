@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - name: Test
+        run: Scripts/test.sh
+      - name: Package app
+        run: Scripts/package.sh --app-only
+      - name: Smoke-test CLI
+        run: |
+          app=dist/SSDLife.app/Contents/MacOS/SSDLife
+          $app --version
+          $app --help
+          # VMs may lack an internal SSD; only fail on usage errors.
+          $app status --json || [ $? -eq 1 ]
